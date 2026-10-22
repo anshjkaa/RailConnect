@@ -1,4 +1,5 @@
 from datetime import date, datetime
+import re
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.models import BookingStatus, Role
@@ -36,6 +37,12 @@ class StationCreate(BaseModel):
     city: str = Field(min_length=2, max_length=120)
 
 
+class StationUpdate(BaseModel):
+    code: str | None = Field(default=None, min_length=2, max_length=10, pattern=r"^[A-Za-z0-9]+$")
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    city: str | None = Field(default=None, min_length=2, max_length=120)
+
+
 class StationRead(StationCreate):
     id: int
     model_config = ConfigDict(from_attributes=True)
@@ -55,8 +62,27 @@ class TrainCreate(BaseModel):
     @field_validator("departure_time", "arrival_time")
     @classmethod
     def valid_hhmm(cls, value: str) -> str:
-        import re
         if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
+            raise ValueError("time must use 24-hour HH:MM format")
+        return value
+
+
+class TrainUpdate(BaseModel):
+    number: str | None = Field(default=None, min_length=1, max_length=20)
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    source_station_id: int | None = Field(default=None, gt=0)
+    destination_station_id: int | None = Field(default=None, gt=0)
+    departure_time: str | None = None
+    arrival_time: str | None = None
+    total_seats: int | None = Field(default=None, gt=0, le=1000)
+    fare: float | None = Field(default=None, ge=0, le=1_000_000)
+    travel_date: date | None = None
+    is_active: bool | None = None
+
+    @field_validator("departure_time", "arrival_time")
+    @classmethod
+    def valid_optional_hhmm(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
             raise ValueError("time must use 24-hour HH:MM format")
         return value
 

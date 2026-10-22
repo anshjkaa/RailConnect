@@ -59,7 +59,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-Tests use a disposable SQLite database file and include auth/hash checks, role restrictions, duplicate handling, search, booking and cancellation, ownership checks, sold-seat changes, and parallel requests competing for the last seats.
+Tests use a disposable SQLite database file and include auth/hash and JWT expiry checks, role restrictions, duplicate handling, station/train reads and train create/update/delete behavior, invalid route/date/input handling, search, booking history and ownership checks, cancellation and seat restoration, and parallel requests competing for the last seat and nearly exhausted capacity.
 
 ## API quick reference
 
@@ -70,8 +70,14 @@ Tests use a disposable SQLite database file and include auth/hash checks, role r
 | POST | `/auth/token` | Public | Login; returns JWT |
 | GET | `/auth/me` | Passenger/admin | Current account |
 | GET | `/stations` | Public | List stations |
+| GET | `/stations/{station_id}` | Public | Get one station |
 | POST | `/stations` | Admin | Add station |
+| PATCH | `/stations/{station_id}` | Admin | Update station |
+| DELETE | `/stations/{station_id}` | Admin | Delete station when no train uses it |
 | POST | `/trains` | Admin | Add train |
+| GET | `/trains/{train_id}` | Public | Get train details |
+| PATCH | `/trains/{train_id}` | Admin | Update train details/active status |
+| DELETE | `/trains/{train_id}` | Admin | Delete train without booking history |
 | GET | `/trains/search?source={id}&destination={id}&travel_date=YYYY-MM-DD` | Public | Search trains and current available seats |
 | POST | `/bookings` | Passenger/admin | Book seats for the authenticated user |
 | GET | `/bookings` | Passenger/admin | List own bookings |

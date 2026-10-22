@@ -11,7 +11,7 @@ from app.auth import get_current_user, require_admin
 from app.config import get_settings
 from app.database import create_db_and_tables, engine, get_session, transaction
 from app.models import Booking, BookingStatus, Role, Station, Train, User
-from app.schemas import BookingCreate, BookingRead, LoginRequest, StationCreate, StationRead, Token, TrainCreate, TrainSearchResult, TrainRead, UserCreate, UserRead
+from app.schemas import BookingCreate, BookingRead, LoginRequest, StationCreate, StationRead, StationUpdate, Token, TrainCreate, TrainSearchResult, TrainRead, TrainUpdate, UserCreate, UserRead
 from app.security import create_access_token, hash_password, verify_password
 
 def initialize_application() -> None:
@@ -91,6 +91,46 @@ def list_stations(session: Session = Depends(get_session)) -> list[Station]:
     return list(session.exec(select(Station).order_by(Station.code)).all())
 
 
+@app.get("/stations/{station_id}", response_model=StationRead, tags=["stations"])
+def get_station(station_id: int, session: Session = Depends(get_session)) -> Station:
+    station = session.get(Station, station_id)
+    if not station:
+        raise HTTPException(status_code=404, detail="Station not found")
+    return station
+
+
+@app.patch("/stations/{station_id}", response_model=StationRead, tags=["stations"])
+def update_station(station_id: int, data: StationUpdate, _admin: User = Depends(require_admin), session: Session = Depends(get_session)) -> Station:
+    station = session.get(Station, station_id)
+    if not station:
+        raise HTTPException(status_code=404, detail="Station not found")
+    changes = data.model_dump(exclude_unset=True)
+    if "code" in changes:
+        changes["code"] = changes["code"].upper()
+    for key, value in changes.items():
+        setattr(station, key, value.strip() if isinstance(value, str) else value)
+    session.add(station)
+    try:
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Station code already exists")
+    session.refresh(station)
+    return station
+
+
+@app.delete("/stations/{station_id}", status_code=204, tags=["stations"])
+def delete_station(station_id: int, _admin: User = Depends(require_admin), session: Session = Depends(get_session)) -> None:
+    station = session.get(Station, station_id)
+    if not station:
+        raise HTTPException(status_code=404, detail="Station not found")
+    used = session.exec(select(Train.id).where((Train.source_station_id == station_id) | (Train.destination_station_id == station_id))).first()
+    if used:
+        raise HTTPException(status_code=409, detail="Station is used by a train; update or remove the train first")
+    session.delete(station)
+    session.commit()
+
+
 @app.post("/trains", response_model=TrainRead, status_code=201, tags=["trains"])
 def create_train(data: TrainCreate, _admin: User = Depends(require_admin), session: Session = Depends(get_session)) -> Train:
     if data.source_station_id == data.destination_station_id:
@@ -121,6 +161,56 @@ def search_trains(source: int = Query(gt=0), destination: int = Query(gt=0), tra
         sold = session.exec(select(func.coalesce(func.sum(Booking.seats), 0)).where(Booking.train_id == train.id, Booking.status == BookingStatus.confirmed)).one()
         results.append({**train.model_dump(), "available_seats": max(0, train.total_seats - sold)})
     return results
+
+
+@app.get("/trains/{train_id}", response_model=TrainRead, tags=["trains"])
+def get_train(train_id: int, session: Session = Depends(get_session)) -> Train:
+    train = session.get(Train, train_id)
+    if not train:
+        raise HTTPException(status_code=404, detail="Train not found")
+    return train
+
+
+@app.patch("/trains/{train_id}", response_model=TrainRead, tags=["trains"])
+def update_train(train_id: int, data: TrainUpdate, _admin: User = Depends(require_admin), session: Session = Depends(get_session)) -> Train:
+    train = session.get(Train, train_id)
+    if not train:
+        raise HTTPException(status_code=404, detail="Train not found")
+    changes = data.model_dump(exclude_unset=True)
+    candidate_source = changes.get("source_station_id", train.source_station_id)
+    candidate_destination = changes.get("destination_station_id", train.destination_station_id)
+    if candidate_source == candidate_destination:
+        raise HTTPException(status_code=422, detail="Source and destination must differ")
+    for station_id in (changes.get("source_station_id"), changes.get("destination_station_id")):
+        if station_id is not None and not session.get(Station, station_id):
+            raise HTTPException(status_code=404, detail="Source or destination station not found")
+    confirmed_seats = session.exec(select(func.coalesce(func.sum(Booking.seats), 0)).where(Booking.train_id == train.id, Booking.status == BookingStatus.confirmed)).one()
+    if "total_seats" in changes and changes["total_seats"] < confirmed_seats:
+        raise HTTPException(status_code=409, detail="Total seats cannot be lower than confirmed bookings")
+    for key, value in changes.items():
+        setattr(train, key, value)
+    session.add(train)
+    try:
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Train number already exists")
+    session.refresh(train)
+    return train
+
+
+@app.delete("/trains/{train_id}", status_code=204, tags=["trains"])
+def delete_train(train_id: int, _admin: User = Depends(require_admin), session: Session = Depends(get_session)) -> None:
+    train = session.get(Train, train_id)
+    if not train:
+        raise HTTPException(status_code=404, detail="Train not found")
+    bookings_exist = session.exec(select(Booking.id).where(Booking.train_id == train.id)).first()
+    if bookings_exist:
+        raise HTTPException(status_code=409, detail="Train has booking history; deactivate it instead")
+    session.delete(train)
+    session.commit()
+
+
 
 
 def new_pnr(session: Session) -> str:

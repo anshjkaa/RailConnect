@@ -56,6 +56,72 @@ def test_admin_only_management_and_duplicate_conflict(client):
     assert client.post("/stations", headers=headers, json=payload).status_code == 201
     assert client.post("/stations", headers=headers, json=payload).status_code == 409
     assert client.post("/stations", headers={"Authorization": f"Bearer {token(client)}"}, json={**payload,"code":"BBB"}).status_code == 403
+    station = client.get("/stations").json()[0]
+    assert station["code"] == "AAA"
+    assert client.get(f"/stations/{station['id']}").status_code == 200
+    assert client.patch(f"/stations/{station['id']}", headers=headers, json={"city":"New Alpha"}).json()["city"] == "New Alpha"
+    assert client.delete(f"/stations/{station['id']}", headers=headers).status_code == 204
+    assert client.get("/stations/999").status_code == 404
+
+
+def test_train_admin_crud_validation_and_preserve_booked_history(client):
+    register(client)
+    train = seed_route(client)
+    admin = {"Authorization": f"Bearer {admin_token(client)}"}
+    assert client.get(f"/trains/{train['id']}").status_code == 200
+    assert client.delete(f"/stations/{train['source_station_id']}", headers=admin).status_code == 409
+    changed = client.patch(f"/trains/{train['id']}", headers=admin, json={"name":"Updated Rajdhani","fare":1600})
+    assert changed.status_code == 200 and changed.json()["name"] == "Updated Rajdhani"
+    assert client.patch(f"/trains/{train['id']}", headers=admin, json={"departure_time":"25:90"}).status_code == 422
+    assert client.patch(f"/trains/{train['id']}", headers=admin, json={"source_station_id":train["destination_station_id"]}).status_code == 422
+    assert client.delete(f"/trains/{train['id']}", headers=admin).status_code == 204
+    assert client.get(f"/trains/{train['id']}").status_code == 404
+
+    stations = client.get("/stations").json()
+    second_train = client.post("/trains", headers=admin, json={"number":"12953","name":"History Express","source_station_id":stations[0]["id"],"destination_station_id":stations[1]["id"],"departure_time":"18:00","arrival_time":"09:00","total_seats":3,"fare":1200,"travel_date":str(date.today())})
+    assert second_train.status_code == 201
+    train = second_train.json()
+    passenger = {"Authorization": f"Bearer {token(client)}"}
+    booking = client.post("/bookings", headers=passenger, json={"train_id":train["id"],"passenger_name":"History Passenger","passenger_age":30,"seats":1})
+    assert booking.status_code == 201
+    assert client.patch(f"/trains/{train['id']}", headers=admin, json={"total_seats":0}).status_code == 422
+    assert client.patch(f"/trains/{train['id']}", headers=admin, json={"total_seats":1}).status_code == 200
+    assert client.patch(f"/trains/{train['id']}", headers=admin, json={"total_seats":0}).status_code == 422
+    assert client.delete(f"/trains/{train['id']}", headers=admin).status_code == 409
+    assert client.get("/bookings", headers=passenger).json()[0]["pnr"] == booking.json()["pnr"]
+
+
+def test_jwt_expiry_bad_token_admin_booking_access_and_invalid_inputs(client):
+    import jwt
+    from datetime import datetime, timedelta, timezone
+    from app.config import get_settings
+
+    register(client)
+    bad = {"Authorization": "Bearer not-a-jwt"}
+    assert client.get("/auth/me", headers=bad).status_code == 401
+    expired = jwt.encode({"sub":"1","exp":datetime.now(timezone.utc)-timedelta(seconds=1)}, get_settings().jwt_secret_key, algorithm="HS256")
+    assert client.get("/auth/me", headers={"Authorization":f"Bearer {expired}"}).status_code == 401
+    train = seed_route(client)
+    passenger_headers = {"Authorization":f"Bearer {token(client)}"}
+    data = {"train_id":train["id"],"passenger_name":"Passenger","passenger_age":20,"seats":1}
+    assert client.post("/bookings", headers=passenger_headers, json={**data,"seats":0}).status_code == 422
+    assert client.post("/bookings", headers=passenger_headers, json={**data,"passenger_age":121}).status_code == 422
+    booked = client.post("/bookings", headers=passenger_headers, json=data)
+    assert booked.status_code == 201
+    admin_headers = {"Authorization":f"Bearer {admin_token(client)}"}
+    assert client.get(f"/bookings/{booked.json()['pnr']}", headers=admin_headers).status_code == 200
+
+
+def test_train_search_date_and_missing_station_validation(client):
+    train = seed_route(client)
+    today = client.get(f"/trains/search?source={train['source_station_id']}&destination={train['destination_station_id']}&travel_date={date.today()}")
+    assert today.status_code == 200 and len(today.json()) == 1
+    wrong_date = client.get(f"/trains/search?source={train['source_station_id']}&destination={train['destination_station_id']}&travel_date=2035-01-01")
+    assert wrong_date.status_code == 200 and wrong_date.json() == []
+    admin = {"Authorization":f"Bearer {admin_token(client)}"}
+    payload = {"number":"BAD1","name":"Bad Route","source_station_id":999,"destination_station_id":1000,"departure_time":"09:00","arrival_time":"10:00","total_seats":10,"fare":100}
+    assert client.post("/trains", headers=admin, json=payload).status_code == 404
+    assert client.get(f"/trains/search?source=-1&destination=2").status_code == 422
 
 
 def test_search_booking_pnr_ownership_cancellation_and_seat_release(client):
@@ -101,3 +167,16 @@ def test_sqlite_immediate_transaction_serializes_seat_allocation(client):
     assert sorted(statuses) == [201, 409]
     with Session(TEST_ENGINE) as s:
         assert sum(b.seats for b in s.exec(select(Booking).where(Booking.train_id == train["id"], Booking.status == BookingStatus.confirmed)).all()) == 2
+
+
+def test_concurrent_last_seat_booking_succeeds_once(client):
+    register(client)
+    train = seed_route(client)
+    admin = {"Authorization":f"Bearer {admin_token(client)}"}
+    assert client.patch(f"/trains/{train['id']}", headers=admin, json={"total_seats":1}).status_code == 200
+    headers = {"Authorization":f"Bearer {token(client)}"}
+    payload = {"train_id":train["id"],"passenger_name":"Last Seat","passenger_age":25,"seats":1}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: client.post("/bookings", headers=headers, json=payload).status_code, range(2)))
+    assert sorted(results) == [201, 409]
+    assert client.get(f"/trains/search?source={train['source_station_id']}&destination={train['destination_station_id']}").json()[0]["available_seats"] == 0

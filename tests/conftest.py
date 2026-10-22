@@ -1,7 +1,6 @@
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from tempfile import NamedTemporaryFile
 
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine
