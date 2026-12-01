@@ -152,3 +152,57 @@ requirements-dev.txt
 .env.example
 README.md
 ```
+
+## Screenshots
+
+### Passenger registration
+
+![Passenger registration workflow](screenshots/01-register.png)
+
+### Passenger login
+
+![Passenger login and token response](screenshots/02-login.png)
+
+### Unauthorized request
+
+![Unauthorized request returning 401](screenshots/03-unauthorized.png)
+
+### Admin station creation
+
+![Admin creates a station](screenshots/04-admin-station.png)
+
+### Admin train creation
+
+![Admin creates a train](screenshots/05-admin-train.png)
+
+### Train search
+
+![Train search results](screenshots/06-train-search.png)
+
+### Booking submission
+
+![Booking request and PNR response](screenshots/07.1-booking-pnr.png)
+
+### Booking confirmation
+
+![Booking confirmation with PNR](screenshots/07.2-booking-pnr.png)
+
+### Booking cancellation
+
+![Booking cancellation response](screenshots/08-cancellation.png)
+
+### Test results
+
+![Automated test results](screenshots/09-tests.png)
+
+### Booking history
+
+![Passenger booking history](screenshots/10-booking-history.png)
+
+### Forgot password
+
+![Forgot password request](screenshots/11-forgot-password.png)
+
+### Password reset
+
+![Password reset workflow](screenshots/12-reset-password.png)
