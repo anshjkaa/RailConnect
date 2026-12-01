@@ -206,3 +206,5 @@ README.md
 ### Password reset
 
 ![Password reset workflow](screenshots/12-reset-password.png)
+
+Last documentation update: December 2026
