@@ -48,6 +48,18 @@ def test_auth_hashes_password_and_rejects_bad_login(client):
     assert client.get("/auth/me").status_code == 401
 
 
+def test_root_and_health_endpoints(client):
+    root = client.get("/")
+    assert root.status_code == 200
+    assert root.json() == {"message": "RailConnect API", "docs": "/docs", "health": "/health"}
+    assert client.get("/health").json() == {"status": "ok"}
+    openapi = client.get("/openapi.json")
+    assert openapi.status_code == 200
+    security = openapi.json()["components"]["securitySchemes"]["HTTPBearer"]
+    assert security == {"type": "http", "scheme": "bearer"}
+    assert "flows" not in security
+
+
 def test_admin_only_management_and_duplicate_conflict(client):
     register(client)
     assert client.post("/stations", json={"code":"AAA","name":"Alpha Station","city":"Alpha"}).status_code == 401
@@ -62,6 +74,26 @@ def test_admin_only_management_and_duplicate_conflict(client):
     assert client.patch(f"/stations/{station['id']}", headers=headers, json={"city":"New Alpha"}).json()["city"] == "New Alpha"
     assert client.delete(f"/stations/{station['id']}", headers=headers).status_code == 204
     assert client.get("/stations/999").status_code == 404
+
+
+def test_duplicate_train_number_returns_conflict(client):
+    train = seed_route(client)
+    admin = {"Authorization": f"Bearer {admin_token(client)}"}
+    duplicate = {
+        "number": train["number"],
+        "name": "Duplicate Train",
+        "source_station_id": train["source_station_id"],
+        "destination_station_id": train["destination_station_id"],
+        "departure_time": "17:00",
+        "arrival_time": "09:00",
+        "total_seats": 10,
+        "fare": 1200,
+    }
+
+    response = client.post("/trains", headers=admin, json=duplicate)
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Train number already exists"}
 
 
 def test_train_admin_crud_validation_and_preserve_booked_history(client):
@@ -153,6 +185,24 @@ def test_invalid_route_and_missing_train_errors(client):
     headers = {"Authorization": f"Bearer {token(client)}"}
     assert client.get("/trains/search?source=1&destination=1").status_code == 422
     assert client.post("/bookings", headers=headers, json={"train_id":999,"passenger_name":"X","passenger_age":20,"seats":1}).status_code == 404
+
+
+def test_passenger_cannot_book_inactive_train(client):
+    register(client)
+    train = seed_route(client)
+    admin = {"Authorization": f"Bearer {admin_token(client)}"}
+    deactivated = client.patch(f"/trains/{train['id']}", headers=admin, json={"is_active": False})
+    assert deactivated.status_code == 200
+
+    passenger = {"Authorization": f"Bearer {token(client)}"}
+    response = client.post(
+        "/bookings",
+        headers=passenger,
+        json={"train_id": train["id"], "passenger_name": "Test Passenger", "passenger_age": 25, "seats": 1},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Train not found"}
 
 
 def test_sqlite_immediate_transaction_serializes_seat_allocation(client):

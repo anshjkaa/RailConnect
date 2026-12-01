@@ -39,6 +39,11 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="RailConnect API", description="College railway reservation backend", version="1.0.0", lifespan=lifespan)
 
 
+@app.get("/", tags=["system"])
+def root() -> dict[str, str]:
+    return {"message": "RailConnect API", "docs": "/docs", "health": "/health"}
+
+
 @app.get("/health", tags=["system"])
 def health() -> dict[str, str]:
     return {"status": "ok"}
